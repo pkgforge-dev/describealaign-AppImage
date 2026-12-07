@@ -55,9 +55,16 @@ git clone https://github.com/matalvernaz/describealaign ./describealaign && (
 )
 rm -rf ./describealaign
 
+# the guard matters: the GUI starts its combiner with multiprocessing, and
+# Python 3.14 makes forkserver the default start method on Linux, which re-runs
+# __main__ by path in the forkserver process. Without the guard that second run
+# opens a second empty GUI window and then blocks in app.MainLoop(), so the
+# forkserver never forks the worker and pressing Combine does nothing.
 cat <<-'EOF' > /usr/bin/describealaign
 #!/usr/bin/env python3
 from describealaign import command_line_interface
-command_line_interface()
+
+if __name__ == "__main__":
+  command_line_interface()
 EOF
 chmod 755 /usr/bin/describealaign
