@@ -6,24 +6,58 @@ ARCH=$(uname -m)
 
 echo "Installing package dependencies..."
 echo "---------------------------------------------------------------"
-# pacman -Syu --noconfirm PACKAGESHERE
+pacman -Syu --noconfirm \
+	python-wxpython         \
+	python-numpy            \
+	python-scipy            \
+	python-matplotlib       \
+	python-platformdirs     \
+	python-natsort          \
+	python-sortedcontainers \
+	ffmpeg
 
 echo "Installing debloated packages..."
 echo "---------------------------------------------------------------"
-get-debloated-pkgs --add-common --prefer-nano
+get-debloated-pkgs --add-common --prefer-nano ffmpeg-mini
 
-# Comment this out if you need an AUR package
-#make-aur-package PACKAGENAME
+echo "Installing python-ffmpeg-python..."
+echo "---------------------------------------------------------------"
+# its tests encode with libx264, which ffmpeg-mini does not ship
+PRE_BUILD_CMDS="sed -i 's/^check()/check___disabled()/' PKGBUILD
+		sed -i '/^checkdepends=(/,/^)/d' PKGBUILD" \
+	make-aur-package python-ffmpeg-python
+rm -rf ./python-ffmpeg-python
 
-# If the application needs to be manually built that has to be done down here
+echo "Building describealaign..."
+echo "---------------------------------------------------------------"
+git clone https://github.com/matalvernaz/describealaign ./describealaign && (
+	cd ./describealaign
 
-# if you also have to make nightly releases check for DEVEL_RELEASE = 1
-#
-# if [ "${DEVEL_RELEASE-}" = 1 ]; then
-# 	nightly build steps
-# else
-# 	regular build steps
-# fi
+	git fetch --tags origin
+	TAG=$(git tag --sort=-v:refname | grep -vi 'rc\|preview\|alpha\|beta' | head -1)
+	git checkout "$TAG"
+	echo "${TAG#v}" > ~/version
 
-# Note that when building manually, you want to output the version of the
-# application to a ~/version file and remove VERSION from make-appimage.sh
+	# use the ffmpeg the AppImage ships instead of having static_ffmpeg
+	# download a second one on first run
+	git apply ../patches/*.patch
+
+	# upstream only ships a PyInstaller bundle and a pip install, so this is
+	# what its /usr install looks like: the module plus its version file
+	site_packages=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+	install -Dm644 ./describealaign.py "$site_packages"/describealaign.py
+	install -Dm644 ./version "$site_packages"/version
+
+	# the icon the PyInstaller spec passes to EXE()/BUNDLE(), installed to the
+	# hicolor dir the way a packaged application would
+	install -Dm644 ./describealaign.png \
+		/usr/share/icons/hicolor/128x128/apps/describealaign.png
+)
+rm -rf ./describealaign
+
+cat <<-'EOF' > /usr/bin/describealaign
+#!/usr/bin/env python3
+from describealaign import command_line_interface
+command_line_interface()
+EOF
+chmod 755 /usr/bin/describealaign

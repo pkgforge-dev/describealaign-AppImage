@@ -1,0 +1,93 @@
+diff --git a/describealaign.py b/describealaign.py
+index 658cc76..f92a991 100644
+--- a/describealaign.py
++++ b/describealaign.py
+@@ -423,11 +423,11 @@ import glob
+ import itertools
+ from pathlib import Path
+ import sys
++import shutil
+ from typing import Optional
+ import numpy as np
+ import ffmpeg
+ import platformdirs
+-import static_ffmpeg
+ import scipy.signal
+ import scipy.optimize
+ import scipy.interpolate
+@@ -444,6 +444,14 @@ import subprocess
+ import threading
+ import uuid
+ 
++try:
++  import static_ffmpeg
++except ImportError:
++  # static_ffmpeg only exists to download ffmpeg on systems that do not have
++  # one. Where ffmpeg comes from the OS (distro package, flatpak, AppImage)
++  # it is not needed, so it is an optional fallback here.
++  static_ffmpeg = None
++
+ try:
+   import wx
+   gui_font = (11, wx.FONTFAMILY_SWISS, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL, False, "Arial")
+@@ -1545,11 +1553,27 @@ def encode_fit_as_ffmpeg_expr(audio_desc_times, video_times, video_offset):
+   setts_cmd = ''.join(setts_cmd)
+   return setts_cmd
+ 
++def _system_ffmpeg_tool(name):
++  """Path to an ffmpeg binary that is already installed, or None.
++
++  Preferring the ffmpeg the system provides avoids downloading a second copy
++  at runtime and makes the installed package work offline.
++  """
++  return shutil.which(name)
++
++def _fetch_static_ffmpeg(name):
++  if static_ffmpeg is None:
++    raise RuntimeError(f"{name} was not found on this system and "
++                       "static_ffmpeg is not installed to fetch one")
++  ffmpeg_path, ffprobe_path = \
++    static_ffmpeg.run._get_or_fetch_platform_executables_else_raise_no_lock()
++  return ffmpeg_path if name == 'ffmpeg' else ffprobe_path
++
+ def get_ffmpeg():
+-  return static_ffmpeg.run._get_or_fetch_platform_executables_else_raise_no_lock()[0]
++  return _system_ffmpeg_tool('ffmpeg') or _fetch_static_ffmpeg('ffmpeg')
+ 
+ def get_ffprobe():
+-  return static_ffmpeg.run._get_or_fetch_platform_executables_else_raise_no_lock()[1]
++  return _system_ffmpeg_tool('ffprobe') or _fetch_static_ffmpeg('ffprobe')
+ 
+ def get_key_frame_data(video_file, time=None, entry='pts_time'):
+   interval = f'%+{max(60,time+40)}' if time is not None else '%'
+@@ -1843,12 +1867,19 @@ def get_static_ffmpeg_version():
+   # if running from compiled binary, assume correct version of static_ffmpeg
+   if "__compiled__" in globals() or getattr(sys, 'frozen', False):
+     return 3
++  if static_ffmpeg is None:
++    return 0
+   import importlib.metadata
+   static_ffmpeg_version = importlib.metadata.version('static_ffmpeg')
+   return float(static_ffmpeg_version[:2])
+ 
+-# check whether static_ffmpeg has already installed ffmpeg and ffprobe
++# check whether ffmpeg and ffprobe are available, either from the system or
++# from static_ffmpeg's cache
+ def is_ffmpeg_installed():
++  if shutil.which('ffmpeg') and shutil.which('ffprobe'):
++    return True
++  if static_ffmpeg is None:
++    return False
+   ffmpeg_dir = static_ffmpeg.run.get_platform_dir()
+   indicator_file = os.path.join(ffmpeg_dir, "installed.crumb")
+   if not os.path.exists(indicator_file):
+@@ -3190,6 +3221,9 @@ def combine(video, audio, stretch_audio=False, yes=False, prepend="ad_", no_pitc
+   
+   # if ffmpeg isn't installed, install it
+   if not is_ffmpeg_installed():
++    if static_ffmpeg is None:
++      raise RuntimeError("ffmpeg and ffprobe were not found on this system "
++                         "and static_ffmpeg is not installed to fetch them")
+     if get_static_ffmpeg_version() < 3:
+       print(f"  ERROR: outdated static_ffmpeg version")
+       raise ImportError("static_ffmpeg must be at least version 3.0")
